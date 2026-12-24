@@ -2,3 +2,4 @@
 __pycache__/
 tests/.seeded.json
 .claude/
+ReferencePhoto/
