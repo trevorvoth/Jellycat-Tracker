@@ -10,7 +10,7 @@ A phone-friendly website for logging Kristen's Jellycat collection with photos, 
 - **Kristen's link:** `https://trevorvoth.github.io/Jellycat-Tracker/`
 - **Family link:** `https://trevorvoth.github.io/Jellycat-Tracker/?f=<family token>`
 
-Anyone with either link can add and edit. Only the family link shows who has claimed which wishlist item; those claims are hidden from Kristen's link by the database itself, not just by the page. Keep the family link out of group chats she's in.
+Kristen's link can add, edit and delete. The family link can only claim wishlist items and leave notices: a note on something they claimed, or a gift they bought that isn't on the wishlist. Only the family link shows who has claimed which wishlist item; claims and notices are hidden from Kristen's link by the database itself, not just by the page. Keep the family link out of group chats she's in.
 
 Tapping "Got it!" doesn't say who a gift was from. To find out, open the item in the collection and tap "Was it a gift?", which fills in "Gift from <name>".
 
@@ -64,6 +64,6 @@ Free Supabase projects pause after about a week without traffic. `.github/workfl
 
 ## Known limits
 
-- Anyone with a link can edit. Deleting only hides an item (`deleted_at`), so nothing is lost for good.
+- The family link hides the add, edit and delete buttons, but that's the page, not the database: someone who leaves family view or opens Kristen's link can still edit. Deleting only hides an item (`deleted_at`), so nothing is lost for good.
 - If someone forwards Kristen the family link, she'll see claims. Change the token as shown above.
 - Edits are last-write-wins.

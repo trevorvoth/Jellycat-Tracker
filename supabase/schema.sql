@@ -27,6 +27,17 @@ create table if not exists public.claims (
   created_at  timestamptz not null default now()
 );
 
+-- Optional notice from the claimer, e.g. "Bought, arriving Friday".
+alter table public.claims add column if not exists note text check (length(note) <= 300);
+
+-- Gifts family bought that aren't on the wishlist. Like claims, only reachable via the token-checked functions.
+create table if not exists public.family_gifts (
+  id          uuid primary key default gen_random_uuid(),
+  description text not null check (length(trim(description)) between 1 and 300),
+  given_by    text not null check (length(trim(given_by)) between 1 and 60),
+  created_at  timestamptz not null default now()
+);
+
 -- Single row holding the secret that unlocks family view.
 create table if not exists public.settings (
   id           int primary key default 1 check (id = 1),
@@ -39,6 +50,7 @@ insert into public.settings (id) values (1) on conflict (id) do nothing;
 alter table public.jellycats enable row level security;
 alter table public.claims    enable row level security;
 alter table public.settings  enable row level security;
+alter table public.family_gifts enable row level security;
 
 -- Anyone with the link can view, add and edit. No delete policy: deleting = setting deleted_at.
 drop policy if exists "anyone can read jellycats"   on public.jellycats;
@@ -48,9 +60,10 @@ create policy "anyone can read jellycats" on public.jellycats for select to anon
 create policy "anyone can add jellycats"  on public.jellycats for insert to anon, authenticated with check (true);
 create policy "anyone can edit jellycats" on public.jellycats for update to anon, authenticated using (true) with check (true);
 
--- claims and settings: RLS on with no policies, plus no table privileges → fully closed to the public API.
+-- claims, family_gifts and settings: RLS on with no policies, plus no table privileges → fully closed to the public API.
 revoke all on public.claims   from anon, authenticated;
 revoke all on public.settings from anon, authenticated;
+revoke all on public.family_gifts from anon, authenticated;
 
 -- ───────────── Triggers ─────────────
 
@@ -78,15 +91,16 @@ language sql stable security definer set search_path = public as $$
   select exists (select 1 from settings where family_token = p_token);
 $$;
 
-create or replace function public.get_claims(p_token text)
-returns table (jellycat_id uuid, claimed_by text, created_at timestamptz)
+drop function if exists public.get_claims(text); -- its columns changed, which "create or replace" can't do
+create function public.get_claims(p_token text)
+returns table (jellycat_id uuid, claimed_by text, note text, created_at timestamptz)
 language plpgsql stable security definer set search_path = public as $$
 #variable_conflict use_column
 begin
   if not check_family_token(p_token) then
     raise exception 'invalid family token' using errcode = '28000';
   end if;
-  return query select c.jellycat_id, c.claimed_by, c.created_at from claims c;
+  return query select c.jellycat_id, c.claimed_by, c.note, c.created_at from claims c;
 end $$;
 
 create or replace function public.claim_item(p_token text, p_jellycat_id uuid, p_name text) returns void
@@ -118,6 +132,51 @@ begin
   delete from claims where jellycat_id = p_jellycat_id;
 end $$;
 
+-- Adds, changes or (when blank) clears the notice on a claimed item.
+create or replace function public.set_claim_note(p_token text, p_jellycat_id uuid, p_note text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not check_family_token(p_token) then
+    raise exception 'invalid family token' using errcode = '28000';
+  end if;
+  update claims set note = nullif(trim(p_note), '') where jellycat_id = p_jellycat_id;
+  if not found then
+    raise exception 'not claimed' using errcode = 'P0002';
+  end if;
+end $$;
+
+create or replace function public.get_family_gifts(p_token text)
+returns table (id uuid, description text, given_by text, created_at timestamptz)
+language plpgsql stable security definer set search_path = public as $$
+#variable_conflict use_column
+begin
+  if not check_family_token(p_token) then
+    raise exception 'invalid family token' using errcode = '28000';
+  end if;
+  return query select g.id, g.description, g.given_by, g.created_at from family_gifts g order by g.created_at desc;
+end $$;
+
+create or replace function public.add_family_gift(p_token text, p_description text, p_name text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  new_id uuid;
+begin
+  if not check_family_token(p_token) then
+    raise exception 'invalid family token' using errcode = '28000';
+  end if;
+  insert into family_gifts (description, given_by) values (trim(p_description), trim(p_name)) returning id into new_id;
+  return new_id;
+end $$;
+
+create or replace function public.remove_family_gift(p_token text, p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not check_family_token(p_token) then
+    raise exception 'invalid family token' using errcode = '28000';
+  end if;
+  delete from family_gifts where id = p_id;
+end $$;
+
 -- "Was it a gift?" — for an owned item, records the claimer as "Gift from <name>" in acquired_from,
 -- removes the finished claim and returns the name. Returns null if nobody claimed it.
 -- Needs no token because Kristen uses it, but refuses to say anything about wishlist items.
@@ -145,6 +204,10 @@ grant execute on function public.check_family_token(text)            to anon, au
 grant execute on function public.get_claims(text)                    to anon, authenticated;
 grant execute on function public.claim_item(text, uuid, text)        to anon, authenticated;
 grant execute on function public.unclaim_item(text, uuid)            to anon, authenticated;
+grant execute on function public.set_claim_note(text, uuid, text)    to anon, authenticated;
+grant execute on function public.get_family_gifts(text)              to anon, authenticated;
+grant execute on function public.add_family_gift(text, text, text)   to anon, authenticated;
+grant execute on function public.remove_family_gift(text, uuid)      to anon, authenticated;
 
 -- ───────────── Photo storage ─────────────
 -- Public bucket: anyone can view photos by URL. Uploads limited to 2 MB images.

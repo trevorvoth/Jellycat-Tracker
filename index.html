@@ -50,9 +50,17 @@
 
     <div id="status" class="status" hidden></div>
     <ul id="grid" class="grid"></ul>
+
+    <!-- Family view only: gifts that aren't on the wishlist -->
+    <section id="gifts" class="gifts" hidden>
+      <h2>Other gifts</h2>
+      <p>Bought something that isn't on the wishlist? Let the family know. <span class="owner-name">She</span> can't see this.</p>
+      <ul id="gift-list" class="gift-list"></ul>
+      <button type="button" class="btn btn-outline" id="gift-add">Add a gift notice</button>
+    </section>
   </main>
 
-  <button id="add-btn" class="fab" aria-label="Add a Jellycat">+</button>
+  <button id="add-btn" class="fab" hidden aria-label="Add a Jellycat"><svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M11 1v20M1 11h20"/></svg></button>
 
   <!-- Add / edit form -->
   <dialog id="form-dialog" class="sheet">
@@ -152,7 +160,7 @@
       <div class="detail-actions" id="detail-actions"></div>
       <dl class="detail-fields" id="detail-fields"></dl>
     </div>
-    <footer class="sheet-foot sheet-foot-split">
+    <footer class="sheet-foot sheet-foot-split" id="detail-foot">
       <button type="button" class="btn btn-outline" id="delete-btn">Delete</button>
       <button type="button" class="btn" id="edit-btn">Edit</button>
     </footer>
@@ -170,6 +178,22 @@
       <div class="mini-actions">
         <button type="button" class="btn btn-outline" id="name-cancel">Cancel</button>
         <button type="submit" class="btn" id="name-ok">Claim it</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Family view: a notice on a claimed item, or a gift that isn't on the wishlist -->
+  <dialog id="notice-dialog" class="mini-dialog">
+    <form id="notice-form" method="dialog">
+      <h2 id="notice-title"></h2>
+      <p>Only family can see this. It's never shown to <span class="owner-name">her</span>.</p>
+      <label class="field">
+        <span class="field-label" id="notice-label"></span>
+        <textarea name="notice" maxlength="300" rows="3"></textarea>
+      </label>
+      <div class="mini-actions">
+        <button type="button" class="btn btn-outline" id="notice-cancel">Cancel</button>
+        <button type="submit" class="btn">Save</button>
       </div>
     </form>
   </dialog>

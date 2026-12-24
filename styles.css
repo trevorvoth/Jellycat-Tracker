@@ -283,9 +283,9 @@ button, input, select { font: inherit; color: inherit; }
   border-radius: 50%;
   background: var(--aqua);
   color: #fff;
-  font-size: 34px;
-  font-weight: 300;
-  line-height: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
   cursor: pointer;
   box-shadow: 0 4px 14px rgba(44, 42, 41, 0.18);
 }
@@ -538,10 +538,25 @@ button, input, select { font: inherit; color: inherit; }
 
 .claimed-by strong { color: var(--text); }
 
+.claim-note {
+  margin: 4px 0;
+  color: var(--text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.gifts { margin-top: var(--s4); padding-top: var(--s3); border-top: 1px solid var(--border); }
+.gifts h2 { margin: 0 0 var(--s1); font-size: 18px; }
+.gifts p { margin: 0 0 var(--s2); color: var(--grey-dark); font-size: 14px; }
+.gift-list { margin: 0 0 var(--s2); padding: 0; list-style: none; }
+.gift-list li { padding: 10px 0; border-bottom: 1px solid var(--grey-light); overflow-wrap: anywhere; }
+.gift-list .gift-what { margin: 0; color: var(--text); font-size: 15px; white-space: pre-line; }
+
 .detail-actions { display: grid; gap: var(--s1); margin-bottom: var(--s3); }
 .detail-actions:empty { display: none; }
 .detail-actions .btn { width: 100%; }
-.detail-actions .claimed-by { font-size: 15px; text-align: center; }
+.detail-actions .claimed-by, .detail-actions .claim-note { font-size: 15px; text-align: center; }
 
 .btn-success { background: #fff; color: var(--success); border-color: var(--success); }
 .btn-success:hover { background: #e8f5ef; border-color: var(--success); }

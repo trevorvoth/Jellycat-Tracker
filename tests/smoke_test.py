@@ -93,15 +93,15 @@ def is_unclaimed(item_id):
     return claims is not None and item_id not in claims
 
 
-def run():
-    uploaded = []
+def run(uploaded):
+    """Adds each photo it stores to 'uploaded' straight away, so a crash still gets cleaned up."""
     print("\nJellycats table (anon key)")
     status, body = call("POST", "/rest/v1/jellycats",
                         body={"name": f"{TEST_PREFIX} Bashful Bunny", "status": "wishlist"},
                         headers={"Prefer": "return=representation"})
     check("insert works", status == 201 and body and body[0].get("id"), f"{status} {body}")
     if status != 201:
-        return uploaded
+        return
     item_id = body[0]["id"]
 
     status, body = call("GET", f"/rest/v1/jellycats?id=eq.{item_id}")
@@ -138,6 +138,12 @@ def run():
     check("claim shows up as 'Mom'", (claimed_ids() or {}).get(item_id) == "Mom", f"{claimed_ids()}")
     status, body = rpc("claim_item", p_token=TOKEN, p_jellycat_id=item_id, p_name="Aunt Sue")
     check("second claim on same item is rejected", status >= 400, f"{status} {body}")
+    status, body = rpc("set_claim_note", p_token="wrong", p_jellycat_id=item_id, p_note="x")
+    check("notice with wrong token fails", status >= 400, f"{status} {body}")
+    status, body = rpc("set_claim_note", p_token=TOKEN, p_jellycat_id=item_id, p_note="Arriving Friday")
+    _, body = rpc("get_claims", p_token=TOKEN)
+    check("notice is saved with the claim",
+          any(c["jellycat_id"] == item_id and c["note"] == "Arriving Friday" for c in body), f"{status} {body}")
     status, body = rpc("unclaim_item", p_token=TOKEN, p_jellycat_id=item_id)
     check("unclaim works", status in (200, 204) and is_unclaimed(item_id), f"{status} {body}")
 
@@ -165,6 +171,25 @@ def run():
     status, body = rpc("claim_item", p_token=TOKEN, p_jellycat_id=item_id, p_name="Mom")
     check("owned items can't be claimed", status >= 400, f"{status} {body}")
 
+    print("\nGift notices (not on the wishlist)")
+    status, body = call("GET", "/rest/v1/family_gifts")
+    check("family_gifts table not directly readable", status >= 400 or body == [], f"{status} {body}")
+    status, body = rpc("get_family_gifts", p_token="wrong")
+    check("get_family_gifts('wrong') fails", status >= 400, f"{status} {body}")
+    status, body = rpc("add_family_gift", p_token="wrong", p_description="x", p_name="Mom")
+    check("adding with wrong token fails", status >= 400, f"{status} {body}")
+    status, gift_id = rpc("add_family_gift", p_token=TOKEN, p_description=f"{TEST_PREFIX} Dragon", p_name="Mom")
+    check("adding with real token works", status == 200 and gift_id, f"{status} {gift_id}")
+    if status == 200:
+        _, body = rpc("get_family_gifts", p_token=TOKEN)
+        check("gift is listed", any(g["id"] == gift_id and g["given_by"] == "Mom" for g in body), f"{body}")
+        rpc("remove_family_gift", p_token="wrong", p_id=gift_id)
+        _, body = rpc("get_family_gifts", p_token=TOKEN)
+        check("removing with wrong token does nothing", any(g["id"] == gift_id for g in body), f"{body}")
+        rpc("remove_family_gift", p_token=TOKEN, p_id=gift_id)
+        _, body = rpc("get_family_gifts", p_token=TOKEN)
+        check("removing with real token works", all(g["id"] != gift_id for g in body), f"{body}")
+
     print("\nPhoto storage (anon key)")
     path = f"{TEST_PREFIX}/{uuid.uuid4()}.png"
     status, body = call("POST", f"/storage/v1/object/photos/{path}", raw=tiny_png(), content_type="image/png")
@@ -175,10 +200,14 @@ def run():
         check("public photo URL loads", status == 200, f"{status}")
 
     big = f"{TEST_PREFIX}/{uuid.uuid4()}.png"
-    status, body = call("POST", f"/storage/v1/object/photos/{big}", raw=b"\0" * (3 * 1024 * 1024),
-                        content_type="image/png")
-    check("3 MB upload is rejected", status >= 400, f"{status} {body}")
-    if status == 200:
+    try:
+        status, body = call("POST", f"/storage/v1/object/photos/{big}", raw=b"\0" * (3 * 1024 * 1024),
+                            content_type="image/png")
+    except error.URLError as e:  # the server may hang up mid-upload instead of answering
+        status, body = 0, f"connection closed: {e.reason}"
+    stored, _ = call("GET", f"/storage/v1/object/public/photos/{big}")
+    check("3 MB upload is rejected", status != 200 and stored in (400, 404), f"{status} {body}, stored: {stored}")
+    if status == 200 or stored == 200:
         uploaded.append(big)
 
     txt = f"{TEST_PREFIX}/{uuid.uuid4()}.txt"
@@ -186,7 +215,6 @@ def run():
     check("non-image upload is rejected", status >= 400, f"{status} {body}")
     if status == 200:
         uploaded.append(txt)
-    return uploaded
 
 
 def cleanup(uploaded):
@@ -202,7 +230,7 @@ if __name__ == "__main__":
     print(f"Smoke testing {BASE}")
     uploaded = []
     try:
-        uploaded = run()
+        run(uploaded)
     finally:
         cleanup(uploaded)
     passed = sum(results)

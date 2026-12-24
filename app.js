@@ -20,6 +20,8 @@ const state = {
   detail: null,     // item shown in the detail view
   familyToken: null,
   claims: new Map(), // jellycat id -> claimed_by (family view only)
+  notes: new Map(),  // jellycat id -> the claimer's notice (family view only)
+  gifts: [],         // gifts that aren't on the wishlist (family view only)
   claimName: null,
   busy: new Set(),  // item ids with a claim/got-it request in flight
 };
@@ -73,6 +75,15 @@ const el = {
   nameForm: document.getElementById("name-form"),
   nameOk: document.getElementById("name-ok"),
   nameCancel: document.getElementById("name-cancel"),
+  gifts: document.getElementById("gifts"),
+  giftList: document.getElementById("gift-list"),
+  giftAdd: document.getElementById("gift-add"),
+  noticeDialog: document.getElementById("notice-dialog"),
+  noticeForm: document.getElementById("notice-form"),
+  noticeTitle: document.getElementById("notice-title"),
+  noticeLabel: document.getElementById("notice-label"),
+  noticeCancel: document.getElementById("notice-cancel"),
+  detailFoot: document.getElementById("detail-foot"),
   editBtn: document.getElementById("edit-btn"),
   deleteBtn: document.getElementById("delete-btn"),
 
@@ -156,6 +167,7 @@ function render() {
   const items = visibleItems();
   el.count.textContent = `${items.length} ${items.length === 1 ? "Jellycat" : "Jellycats"}`;
   el.grid.replaceChildren(...items.map(card));
+  renderGifts();
 
   if (items.length) {
     hideStatus();
@@ -219,10 +231,37 @@ function claimControls(item) {
   const who = document.createElement("strong");
   who.textContent = claimedBy;
   p.append("🎁 Claimed by ", who);
-  if (!isMine(claimedBy)) return [p];
-  const undo = actionButton("Unclaim", "btn-link", item, () => unclaim(item));
-  p.append(" · ", undo);
-  return [p];
+  const parts = [p];
+  const note = state.notes.get(item.id);
+  if (note) {
+    const n = document.createElement("p");
+    n.className = "claim-note";
+    n.textContent = note;
+    parts.push(n);
+  }
+  if (isMine(claimedBy)) {
+    p.append(" · ", actionButton("Unclaim", "btn-link", item, () => unclaim(item)));
+    parts.push(actionButton(note ? "Edit notice" : "Add a notice", "btn-link", item, () => editNote(item)));
+  }
+  return parts;
+}
+
+function renderGifts() {
+  el.gifts.hidden = !state.familyToken || state.tab !== "wishlist";
+  el.giftList.replaceChildren(...state.gifts.map((gift) => {
+    const li = document.createElement("li");
+    const what = document.createElement("p");
+    what.className = "gift-what";
+    what.textContent = gift.description;
+    const by = document.createElement("p");
+    by.className = "claimed-by";
+    const who = document.createElement("strong");
+    who.textContent = gift.given_by;
+    by.append("🎁 From ", who);
+    if (isMine(gift.given_by)) by.append(" · ", actionButton("Remove", "btn-link", gift, () => removeGift(gift)));
+    li.append(what, by);
+    return li;
+  }));
 }
 
 function gotItButton(item) {
@@ -275,6 +314,7 @@ function showStatus(kind) {
 
   if (kind === "loading") {
     el.grid.replaceChildren();
+    el.gifts.hidden = true;
     el.count.textContent = "";
     const spinner = document.createElement("div");
     spinner.className = "spinner";
@@ -290,7 +330,7 @@ function showStatus(kind) {
     box.append(text(`Couldn't load your Jellycats. ${troubleHint()}`), retry);
   } else if (kind === "empty") {
     box.append(text(state.tab === "owned"
-      ? "Your Jellycat family is waiting to grow… add your first!"
+      ? state.familyToken ? `${OWNER_NAME}'s collection is empty so far.` : "Your Jellycat family is waiting to grow… add your first!"
       : "The wishlist is empty… for now."));
   } else if (kind === "no-match") {
     const clear = document.createElement("button");
@@ -326,8 +366,8 @@ function openDetail(item) {
   el.detailName.textContent = item.name;
   el.detailPhoto.replaceChildren(...photoTile(item, "detail-photo").childNodes);
   el.detailActions.replaceChildren(...(item.status === "wishlist"
-    ? [...(state.familyToken ? claimControls(item) : []), gotItButton(item)]
-    : item.acquired_from ? [] : [giftButton(item)]));
+    ? state.familyToken ? claimControls(item) : [gotItButton(item)]
+    : state.familyToken || item.acquired_from ? [] : [giftButton(item)]));
 
   const rows = [
     ["Nickname", item.nickname],
@@ -360,6 +400,7 @@ function formatDate(iso) {
 // ───── Add / edit form ─────
 
 function openForm(item = null) {
+  if (state.familyToken) return; // family can claim and leave notices, not change the collection
   form.editing = item;
   form.photoBlob = null;
   form.removePhoto = false;
@@ -631,10 +672,14 @@ function writeStore(key, value) {
 async function initFamily() {
   const params = new URLSearchParams(location.search);
   const fromLink = params.get("f");
+  let unchecked = null;
   if (fromLink !== null) {
     const { data, error } = await db.rpc("check_family_token", { p_token: fromLink });
     if (error) {
-      console.error(error); // network trouble: keep the link in the address bar so a reload can retry
+      // Network trouble: keep the link in the address bar so a reload can retry, and stay in family view
+      // meanwhile so family never gets her buttons. Loading the claims checks the token again.
+      console.error(error);
+      unchecked = fromLink;
     } else {
       if (data === true) writeStore(STORE.token, fromLink);
       // A wrong token quietly falls back to her view and saves nothing.
@@ -643,13 +688,17 @@ async function initFamily() {
       history.replaceState(null, "", location.pathname + (rest ? `?${rest}` : "") + location.hash);
     }
   }
-  state.familyToken = readStore(STORE.token);
+  state.familyToken = unchecked ?? readStore(STORE.token);
   state.claimName = readStore(STORE.name);
   updateFamilyBanner();
 }
 
 async function loadClaims() {
-  const { data, error } = await db.rpc("get_claims", { p_token: state.familyToken });
+  const [{ data, error: claimsError }, { data: gifts, error: giftsError }] = await Promise.all([
+    db.rpc("get_claims", { p_token: state.familyToken }),
+    db.rpc("get_family_gifts", { p_token: state.familyToken }),
+  ]);
+  const error = claimsError ?? giftsError;
   if (error) {
     console.error(error);
     if (error.code === "28000") { // token no longer valid (rotated): back to her view
@@ -660,6 +709,8 @@ async function loadClaims() {
     return false;
   }
   state.claims = new Map(data.map((c) => [c.jellycat_id, c.claimed_by]));
+  state.notes = new Map(data.filter((c) => c.note).map((c) => [c.jellycat_id, c.note]));
+  state.gifts = gifts;
   return true;
 }
 
@@ -667,12 +718,16 @@ function leaveFamily() {
   writeStore(STORE.token, null);
   state.familyToken = null;
   state.claims = new Map();
+  state.notes = new Map();
+  state.gifts = [];
   updateFamilyBanner();
   refresh();
 }
 
 function updateFamilyBanner() {
   el.familyBanner.hidden = !state.familyToken;
+  el.addBtn.hidden = Boolean(state.familyToken);     // adding, editing and deleting are for her view only
+  el.detailFoot.hidden = Boolean(state.familyToken);
   el.claimAs.hidden = !state.claimName;
   el.claimAsName.textContent = state.claimName ?? "";
 }
@@ -718,6 +773,35 @@ function askName(buttonLabel = "Claim it") {
     el.nameCancel.addEventListener("click", onCancel);
     el.nameDialog.addEventListener("cancel", onCancel);
     el.nameDialog.showModal();
+    input.focus();
+  });
+}
+
+// Resolves to the trimmed text, or null if cancelled.
+function askNotice({ title, label, value = "", required = false }) {
+  return new Promise((resolve) => {
+    const input = el.noticeForm.elements.notice;
+    input.value = value;
+    el.noticeTitle.textContent = title;
+    el.noticeLabel.textContent = label;
+    const done = (result) => {
+      el.noticeForm.removeEventListener("submit", onSubmit);
+      el.noticeCancel.removeEventListener("click", onCancel);
+      el.noticeDialog.removeEventListener("cancel", onCancel);
+      el.noticeDialog.close();
+      resolve(result);
+    };
+    const onSubmit = (e) => {
+      e.preventDefault();
+      const notice = input.value.trim();
+      if (required && !notice) { input.focus(); return; }
+      done(notice);
+    };
+    const onCancel = (e) => { e.preventDefault(); done(null); };
+    el.noticeForm.addEventListener("submit", onSubmit);
+    el.noticeCancel.addEventListener("click", onCancel);
+    el.noticeDialog.addEventListener("cancel", onCancel);
+    el.noticeDialog.showModal();
     input.focus();
   });
 }
@@ -770,8 +854,62 @@ function unclaim(item) {
       return;
     }
     state.claims.delete(item.id);
+    state.notes.delete(item.id);
     showToast("Unclaimed. Someone else can pick it now.");
   });
+}
+
+function editNote(item) {
+  return withBusy(item, async () => {
+    const note = await askNotice({
+      title: "Notice for the family",
+      label: "e.g. Bought, arriving Friday",
+      value: state.notes.get(item.id),
+    });
+    if (note === null) return;
+    const { error } = await db.rpc("set_claim_note", { p_token: state.familyToken, p_jellycat_id: item.id, p_note: note });
+    if (error) return familyError(error, "Couldn't save the notice. Try again.");
+    if (note) state.notes.set(item.id, note);
+    else state.notes.delete(item.id);
+    showToast(note ? `Notice saved. ${OWNER_NAME} can't see this.` : "Notice removed.");
+  });
+}
+
+async function addGift() {
+  el.giftAdd.disabled = true;
+  try {
+    const name = state.claimName || await askName("Continue");
+    if (!name) return;
+    const description = await askNotice({ title: "Add a gift notice", label: "What did you buy?", required: true });
+    if (!description) return;
+    const { data: id, error } = await db.rpc("add_family_gift",
+      { p_token: state.familyToken, p_description: description, p_name: name });
+    if (error) return familyError(error, "Couldn't add that. Try again.");
+    state.gifts = [{ id, description, given_by: name }, ...state.gifts];
+    showToast(`Added! ${OWNER_NAME} can't see this.`);
+    refresh();
+  } finally {
+    el.giftAdd.disabled = false;
+  }
+}
+
+function removeGift(gift) {
+  return withBusy(gift, async () => {
+    const { error } = await db.rpc("remove_family_gift", { p_token: state.familyToken, p_id: gift.id });
+    if (error) return familyError(error, "Couldn't remove that. Try again.");
+    state.gifts = state.gifts.filter((g) => g.id !== gift.id);
+    showToast("Gift notice removed.");
+  });
+}
+
+function familyError(error, message) {
+  console.error(error);
+  if (error.code === "28000") {
+    leaveFamily();
+    showToast("This family link has expired. Ask for the new one.");
+  } else {
+    showToast(message);
+  }
 }
 
 // "Got it!": move to the collection. Any gift claim is kept, so Undo puts everything back as it was.
@@ -881,7 +1019,8 @@ el.leaveFamily.addEventListener("click", () => {
   leaveFamily();
   showToast("You've left family view.");
 });
-el.changeName.addEventListener("click", () => askName("Save"));
+el.changeName.addEventListener("click", async () => { if (await askName("Save")) refresh(); });
+el.giftAdd.addEventListener("click", addGift);
 
 document.title = APP_TITLE;
 el.title.textContent = APP_TITLE;
