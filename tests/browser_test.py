@@ -569,13 +569,27 @@ def cleanup():
     check("no test rows left behind", test_rows() == [])
 
 
+def wait_for_server(server, seconds=20):
+    """The local web server can take a few seconds to start, especially the first time."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if server.poll() is not None:
+            sys.exit(f"The local web server stopped. Is port {PORT} already in use?")
+        try:
+            request.urlopen(URL, timeout=2).close()
+            return
+        except OSError:
+            time.sleep(0.2)
+    sys.exit(f"The local web server did not start within {seconds} seconds.")
+
+
 if __name__ == "__main__":
     if SHOTS:
         SHOTS.mkdir(parents=True, exist_ok=True)
     server = subprocess.Popen([sys.executable, "-m", "http.server", str(PORT)], cwd=ROOT,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        time.sleep(1)
+        wait_for_server(server)
         with sync_playwright() as p:
             browser = p.chromium.launch(channel="msedge")
             try:
