@@ -127,7 +127,13 @@ def run_m2(browser):
     page.route("**/rest/v1/**", lambda route: route.abort())
     page.goto(URL)
     page.wait_for_selector(".status.is-error")
-    check("network blocked: error message shown", "Couldn't load" in page.text_content("#status"),
+    check("database unreachable: error blames the database",
+          "Couldn't load" in page.text_content("#status") and "database may be down" in page.text_content("#status"),
+          page.text_content("#status"))
+    page.evaluate("Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })")
+    page.click("#status button")
+    page.wait_for_selector(".status.is-error")
+    check("offline: error blames the connection", "seem to be offline" in page.text_content("#status"),
           page.text_content("#status"))
     if SHOTS:
         page.screenshot(path=SHOTS / "phone-error.png")
@@ -512,6 +518,18 @@ def run_m4(browser):
     if SHOTS:
         a.screenshot(path=SHOTS / "family-wishlist.png", full_page=True)
 
+    print("\nT4.7a Got it! by mistake, then Undo")
+    b.reload()
+    wait_loaded(b)
+    show_wishlist(b)
+    card_for(b, name).locator("text=Got it!").click()
+    b.wait_for_selector("#toast:has-text('joined the collection')")
+    check("her view: giver not given away", test_row(name)["acquired_from"] is None and "Test Mom" not in b.content())
+    b.click("#toast-undo")
+    b.wait_for_function("n => document.querySelector('#grid').textContent.includes(n)", arg=name)
+    check("back on the wishlist", test_row(name)["status"] == "wishlist")
+    check("claim survives the undo", db_claims().get(item_id) == "Test Mom", db_claims())
+
     print("\nT4.7 Got it!")
     open_detail(a, name)
     a.click("#detail-actions >> text=Got it!")
@@ -522,9 +540,12 @@ def run_m4(browser):
     row = test_row(name)
     check("saved as owned with today's date", row["status"] == "owned" and row["acquired_date"] == time.strftime("%Y-%m-%d"),
           row)
-    check("claim removed from database", item_id not in db_claims(), db_claims())
-    check("giver saved as 'Gift from Test Mom'", row["acquired_from"] == "Gift from Test Mom", row)
+    check("giver not filled in yet", row["acquired_from"] is None, row)
     open_detail(a, name)
+    a.click("#detail-actions >> text=Was it a gift?")
+    a.wait_for_selector("#toast:has-text('gift from Test Mom')")
+    check("giver saved as 'Gift from Test Mom'", test_row(name)["acquired_from"] == "Gift from Test Mom")
+    check("claim removed from database", item_id not in db_claims(), db_claims())
     check("detail view shows the giver", "Gift from Test Mom" in a.text_content("#detail-fields"))
     a.click("#detail-dialog [data-close]")
 

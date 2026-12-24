@@ -147,8 +147,18 @@ def run():
 
     rpc("claim_item", p_token=TOKEN, p_jellycat_id=item_id, p_name="Mom")
     call("PATCH", f"/rest/v1/jellycats?id=eq.{item_id}", body={"status": "owned"})
-    check("marking owned clears the claim (trigger)", is_unclaimed(item_id),
-          f"{claimed_ids()}")
+    check("marking owned keeps the claim", (claimed_ids() or {}).get(item_id) == "Mom", f"{claimed_ids()}")
+    status, body = call("GET", f"/rest/v1/jellycats?id=eq.{item_id}&select=acquired_from")
+    check("...and doesn't give away the giver", status == 200 and body[0]["acquired_from"] is None,
+          f"{status} {body}")
+    call("PATCH", f"/rest/v1/jellycats?id=eq.{item_id}", body={"status": "wishlist"})
+    check("undoing it leaves the claim in place", (claimed_ids() or {}).get(item_id) == "Mom", f"{claimed_ids()}")
+    status, body = rpc("reveal_giver", p_jellycat_id=item_id)
+    check("wishlist items won't reveal a claim", status >= 400 and "Mom" not in json.dumps(body), f"{status} {body}")
+    call("PATCH", f"/rest/v1/jellycats?id=eq.{item_id}", body={"status": "owned"})
+    status, body = rpc("reveal_giver", p_jellycat_id=item_id)
+    check("owned items reveal the giver", status == 200 and body == "Mom", f"{status} {body}")
+    check("...which finishes the claim", is_unclaimed(item_id), f"{claimed_ids()}")
     status, body = call("GET", f"/rest/v1/jellycats?id=eq.{item_id}&select=acquired_from")
     check("...and records 'Gift from Mom'", status == 200 and body[0]["acquired_from"] == "Gift from Mom",
           f"{status} {body}")

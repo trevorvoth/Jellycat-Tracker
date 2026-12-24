@@ -12,6 +12,8 @@ A phone-friendly website for logging Kristen's Jellycat collection with photos, 
 
 Anyone with either link can add and edit. Only the family link shows who has claimed which wishlist item; those claims are hidden from Kristen's link by the database itself, not just by the page. Keep the family link out of group chats she's in.
 
+Tapping "Got it!" doesn't say who a gift was from. To find out, open the item in the collection and tap "Was it a gift?", which fills in "Gift from <name>".
+
 ## Setup
 
 1. Create a free Supabase project.
@@ -48,7 +50,7 @@ Run these from the project folder. They need `.env`.
 
 | Command | What it checks |
 |---|---|
-| `python tests/smoke_test.py` | Database rules, family functions, the "Got it!" trigger and photo upload limits (standard library only) |
+| `python tests/smoke_test.py` | Database rules, family functions, keeping and revealing gift claims, and photo upload limits (standard library only) |
 | `python tests/seed.py` / `python tests/seed.py --clear` | Adds / removes about 8 sample Jellycats |
 | `python tests/browser_test.py [screenshot_dir]` | Drives Microsoft Edge through the whole site (needs `pip install playwright pillow`) |
 

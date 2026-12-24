@@ -1,6 +1,7 @@
 // Jellycat Tracker: collection view, add/edit/delete, and the family view with gift claims (Milestones 2-4).
 // All user text goes into the page via textContent, never innerHTML, since anyone with the link can edit.
 // Her view (no family token) never calls the claim functions: every claim request is behind state.familyToken.
+// The one exception is reveal_giver ("Was it a gift?"), which only works on items already in the collection.
 
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -228,6 +229,11 @@ function gotItButton(item) {
   return actionButton("Got it! 🎉", "btn btn-small btn-success", item, () => gotIt(item));
 }
 
+// Asked for on purpose, so a mistaken "Got it!" never gives away who claimed something.
+function giftButton(item) {
+  return actionButton("Was it a gift? 🎁", "btn btn-small btn-outline", item, () => revealGiver(item));
+}
+
 function actionButton(label, className, item, onClick) {
   const btn = document.createElement("button");
   btn.type = "button";
@@ -281,7 +287,7 @@ function showStatus(kind) {
     retry.className = "btn";
     retry.textContent = "Retry";
     retry.addEventListener("click", loadItems);
-    box.append(text("Couldn't load your Jellycats. Check your connection and try again."), retry);
+    box.append(text(`Couldn't load your Jellycats. ${troubleHint()}`), retry);
   } else if (kind === "empty") {
     box.append(text(state.tab === "owned"
       ? "Your Jellycat family is waiting to grow… add your first!"
@@ -293,6 +299,13 @@ function showStatus(kind) {
     clear.addEventListener("click", clearFilters);
     box.append(text("No Jellycats match that search."), clear);
   }
+}
+
+// Only blame the connection when the device says it's offline.
+function troubleHint() {
+  return navigator.onLine === false
+    ? "You seem to be offline. Check your connection and try again."
+    : "The app's database may be down. Try again in a few minutes.";
 }
 
 function hideStatus() {
@@ -314,7 +327,7 @@ function openDetail(item) {
   el.detailPhoto.replaceChildren(...photoTile(item, "detail-photo").childNodes);
   el.detailActions.replaceChildren(...(item.status === "wishlist"
     ? [...(state.familyToken ? claimControls(item) : []), gotItButton(item)]
-    : []));
+    : item.acquired_from ? [] : [giftButton(item)]));
 
   const rows = [
     ["Nickname", item.nickname],
@@ -534,7 +547,7 @@ async function saveItem(event) {
     if (wasEditing) openDetail(data);
   } catch (err) {
     console.error(err);
-    el.formError.textContent = "Couldn't save. Check your connection and try again.";
+    el.formError.textContent = `Couldn't save. ${troubleHint()}`;
     el.formError.hidden = false;
   } finally {
     form.saving = false;
@@ -761,8 +774,7 @@ function unclaim(item) {
   });
 }
 
-// "Got it!": move to the collection. The database clears any gift claim on its own,
-// recording the claimer as "Gift from <name>" in acquired_from.
+// "Got it!": move to the collection. Any gift claim is kept, so Undo puts everything back as it was.
 function gotIt(item) {
   return withBusy(item, async () => {
     const before = { status: item.status, acquired_date: item.acquired_date, acquired_from: item.acquired_from };
@@ -774,7 +786,6 @@ function gotIt(item) {
       showToast("Couldn't update. Try again.");
       return;
     }
-    state.claims.delete(item.id);
     putItem(data);
     el.detailDialog.close();
     showToast(`${item.name} joined the collection! 🎉`, async () => {
@@ -787,6 +798,26 @@ function gotIt(item) {
       putItem(back);
       refresh();
     });
+  });
+}
+
+// "Was it a gift?": the database fills in "Gift from <name>" if someone had claimed it.
+function revealGiver(item) {
+  return withBusy(item, async () => {
+    const { data: giver, error } = await db.rpc("reveal_giver", { p_jellycat_id: item.id });
+    if (error) {
+      console.error(error);
+      showToast("Couldn't check. Try again.");
+      return;
+    }
+    if (!giver) {
+      showToast("Nobody had claimed this one.");
+      return;
+    }
+    state.claims.delete(item.id);
+    const latest = state.items.find((i) => i.id === item.id);
+    if (latest) putItem({ ...latest, acquired_from: `Gift from ${giver}` });
+    showToast(`It was a gift from ${giver}! 🎁`);
   });
 }
 

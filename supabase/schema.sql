@@ -65,25 +65,10 @@ drop trigger if exists jellycats_touch_updated_at on public.jellycats;
 create trigger jellycats_touch_updated_at before update on public.jellycats
   for each row execute function public.touch_updated_at();
 
--- "Got it!" — once an item is owned, its gift claim is no longer needed.
--- The claimer's name is kept as "Gift from <name>" in acquired_from (unless that's already filled in).
-create or replace function public.clear_claims_when_owned() returns trigger
-language plpgsql security definer set search_path = public as $$
-declare
-  giver text;
-begin
-  if new.status = 'owned' and old.status <> 'owned' then
-    delete from claims where jellycat_id = new.id returning claimed_by into giver;
-    if giver is not null and coalesce(trim(new.acquired_from), '') = '' then
-      new.acquired_from := 'Gift from ' || giver;
-    end if;
-  end if;
-  return new;
-end $$;
-
+-- Older versions deleted the claim as soon as an item became owned. Claims are now kept, so undoing
+-- "Got it!" brings the claim back, and the giver stays secret until reveal_giver is called.
 drop trigger if exists jellycats_clear_claims_when_owned on public.jellycats;
-create trigger jellycats_clear_claims_when_owned before update of status on public.jellycats
-  for each row execute function public.clear_claims_when_owned();
+drop function if exists public.clear_claims_when_owned();
 
 -- ───────────── Family functions (token-checked) ─────────────
 -- security definer = runs with owner rights, so it can read claims/settings that the public API can't.
@@ -133,6 +118,29 @@ begin
   delete from claims where jellycat_id = p_jellycat_id;
 end $$;
 
+-- "Was it a gift?" — for an owned item, records the claimer as "Gift from <name>" in acquired_from,
+-- removes the finished claim and returns the name. Returns null if nobody claimed it.
+-- Needs no token because Kristen uses it, but refuses to say anything about wishlist items.
+create or replace function public.reveal_giver(p_jellycat_id uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  giver text;
+begin
+  perform 1 from jellycats
+    where id = p_jellycat_id and status = 'owned' and deleted_at is null
+    for update;
+  if not found then
+    raise exception 'not in the collection' using errcode = 'P0002';
+  end if;
+  delete from claims where jellycat_id = p_jellycat_id returning claimed_by into giver;
+  if giver is not null then
+    update jellycats set acquired_from = 'Gift from ' || giver
+      where id = p_jellycat_id and coalesce(trim(acquired_from), '') = '';
+  end if;
+  return giver;
+end $$;
+
+grant execute on function public.reveal_giver(uuid)                  to anon, authenticated;
 grant execute on function public.check_family_token(text)            to anon, authenticated;
 grant execute on function public.get_claims(text)                    to anon, authenticated;
 grant execute on function public.claim_item(text, uuid, text)        to anon, authenticated;
