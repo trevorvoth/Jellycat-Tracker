@@ -414,6 +414,8 @@ button, input, select { font: inherit; color: inherit; }
 
 .field-error { display: block; margin-top: 6px; color: var(--error); font-size: 13px; }
 
+.field-hint { display: block; margin-top: 6px; color: var(--grey-dark); font-size: 13px; }
+
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s1); }
 
 .segmented { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s1); }
@@ -470,6 +472,8 @@ button, input, select { font: inherit; color: inherit; }
 }
 
 .detail-photo img { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+.detail-link { margin-bottom: var(--s3); text-decoration: none; }
 
 .detail-fields { margin: 0; }
 .detail-fields div { display: grid; grid-template-columns: 120px 1fr; gap: var(--s1); padding: 10px 0; border-bottom: 1px solid var(--grey-light); }

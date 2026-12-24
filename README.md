@@ -14,6 +14,12 @@ Kristen's link can add, edit and delete. The family link can only claim wishlist
 
 Tapping "Got it!" doesn't say who a gift was from. To find out, open the item in the collection and tap "Was it a gift?", which fills in "Gift from <name>".
 
+### Adding from a Jellycat link
+
+Everything can be typed in by hand. To save typing, paste a product link from jellycat.com into **Jellycat link** on the add form: it fills in the name (and the category when it's obvious), and picks "On my wishlist". For the photo, press and hold it on Jellycat's page, tap **Copy**, then tap **Paste photo** on the form. The saved item gets a "View on Jellycat" button, which family can use to buy the exact one.
+
+The photo is a separate step because jellycat.com blocks other sites from reading its pages. The name comes from the link itself, so this needs no extra service and costs nothing.
+
 ## Setup
 
 1. Create a free Supabase project.

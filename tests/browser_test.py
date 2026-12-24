@@ -387,6 +387,108 @@ def run_m3(browser):
     b.context.close()
 
 
+# ───── Adding from a Jellycat link ─────
+
+def field(page, name):
+    return page.input_value(f"#item-form [name={name}]")
+
+
+def chosen_status(page):
+    return page.evaluate("document.getElementById('item-form').elements.status.value")
+
+
+def stub_clipboard(page, script):
+    """Replace what the clipboard holds. 'script' is JS for the list of clipboard items."""
+    page.evaluate("""(script) => Object.defineProperty(navigator, 'clipboard', {
+        configurable: true, value: { read: async () => eval(script) } })""", script)
+
+
+def run_link(browser):
+    page = browser.new_page(viewport={"width": 375, "height": 800})
+    page.goto(URL)
+    wait_loaded(page)
+    link = "https://us.jellycat.com/bashful-christmas-bunny/"
+
+    print("\nL1 A link fills in the form")
+    page.click("#add-btn")
+    check("starts in Name, on the collection", chosen_status(page) == "owned"
+          and page.evaluate("document.activeElement.name") == "name")
+    page.fill("#item-form [name=link]", f"Look at this {link}?utm_source=x#top")
+    check("name filled in", field(page, "name") == "Bashful Christmas Bunny", field(page, "name"))
+    check("category filled in", field(page, "category") == "Bunnies", field(page, "category"))
+    check("switches to the wishlist", chosen_status(page) == "wishlist" and not page.is_visible("#acquired-fields"))
+    page.fill("#item-form [name=link]", "https://jellycat.com/amuseables-peanut/")
+    check("a different link replaces what was filled in",
+          (field(page, "name"), field(page, "category")) == ("Amuseables Peanut", "Amuseables"))
+
+    print("\nL2 Typing is never overwritten")
+    name = f"{TEST_PREFIX} From Link"
+    page.fill("#item-form [name=name]", name)
+    page.fill("#item-form [name=category]", "Mine")
+    page.fill("#item-form [name=link]", link)
+    check("typed name and category kept", (field(page, "name"), field(page, "category")) == (name, "Mine"))
+
+    print("\nL3 Links that aren't one Jellycat")
+    for bad in ("https://example.com/bunny/", "https://jellycat.com.evil.com/bunny/", "javascript:alert(1)",
+                "https://us.jellycat.com/", "https://us.jellycat.com/collections/easter/", "bunny"):
+        page.fill("#item-form [name=link]", bad)
+        check(f"message for {bad}", page.is_visible("#link-error"))
+    page.click("#save-btn")
+    check("not saved", form_open(page) and not [r for r in test_rows() if r["name"] == name])
+    page.fill("#item-form [name=link]", "")
+    check("clearing the box clears the message", not page.is_visible("#link-error"))
+    page.fill("#item-form [name=link]", link)
+
+    print("\nL4 Paste photo")
+    stub_clipboard(page, "[]")
+    page.click("#photo-paste")
+    page.wait_for_selector("#photo-error:not([hidden])")
+    check("nothing copied: says what to do", "Copy the photo first" in page.text_content("#photo-error"))
+    asked = []
+    page.on("request", lambda r: asked.append(r.url))
+    stub_clipboard(page, "[new ClipboardItem({ 'text/plain': new Blob(['https://example.com/a.png'], { type: 'text/plain' }) })]")
+    page.click("#photo-paste")
+    page.wait_for_selector("#photo-error:not([hidden])")
+    check("other sites' addresses are not fetched", not [u for u in asked if "example.com" in u], asked)
+
+    png = small_photo((200, 60, 60), "copied.png").read_bytes()
+    page.route("https://cdn11.bigcommerce.com/**", lambda route: route.fulfill(
+        body=png, content_type="image/png", headers={"Access-Control-Allow-Origin": "*"}))
+    address = "https://cdn11.bigcommerce.com/s-23s5gfmhr7/images/a.png"
+    stub_clipboard(page, f"[new ClipboardItem({{ 'text/plain': new Blob(['{address}'], {{ type: 'text/plain' }}) }})]")
+    page.click("#photo-paste")
+    page.wait_for_selector("#photo-preview img")
+    check("a copied Jellycat photo address works", True)
+    page.click("#photo-remove")
+    stub_clipboard(page, """[new ClipboardItem({ 'image/png': new Promise(done => {
+        const c = document.createElement('canvas'); c.width = c.height = 50; c.toBlob(done, 'image/png'); }) })]""")
+    page.click("#photo-paste")
+    page.wait_for_selector("#photo-preview img")
+    check("a copied photo works", True)
+    page.click("#save-btn")
+    wait_form_closed(page)
+    row = test_row(name)
+    check("saved with the clean link and photo", row["link"] == link and row["status"] == "wishlist"
+          and stored_photo(row["photo_path"])[1] == (50, 50), row)
+
+    print("\nL5 View on Jellycat")
+    open_detail(page, name)
+    check("her view has the link", page.get_attribute("#detail-link", "href") == link and page.is_visible("#detail-link"))
+    page.click("#edit-btn")
+    check("editing shows the link", field(page, "link") == link)
+    page.fill("#item-form [name=link]", "")
+    page.click("#save-btn")
+    wait_form_closed(page)
+    check("link can be removed", test_row(name)["link"] is None and not page.is_visible("#detail-link"))
+    call("PATCH", f"/rest/v1/jellycats?id=eq.{row['id']}", body={"link": link})
+    page.close()
+    fam = family_page(browser)
+    show_wishlist(fam)
+    open_detail(fam, name)
+    check("family view has the link", fam.get_attribute("#detail-link", "href") == link and fam.is_visible("#detail-link"))
+    fam.context.close()
+
+
 # ───── Milestone 4 ─────
 
 def family_page(browser, token=TOKEN, claim_name=None):
@@ -639,6 +741,7 @@ if __name__ == "__main__":
             try:
                 run_m2(browser)
                 run_m3(browser)
+                run_link(browser)
                 run_m4(browser)
             finally:
                 browser.close()

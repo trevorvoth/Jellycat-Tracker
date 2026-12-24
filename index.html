@@ -72,6 +72,13 @@
 
       <div class="sheet-body">
         <label class="field">
+          <span class="field-label">Jellycat link (optional)</span>
+          <input name="link" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste a jellycat.com link">
+          <small class="field-hint">Fills in the name for you. Or leave it blank and type everything yourself.</small>
+          <small class="field-error" id="link-error" hidden>That isn't a link to one Jellycat. Open its page on jellycat.com and copy that link, or clear this box.</small>
+        </label>
+
+        <label class="field">
           <span class="field-label">Name</span>
           <input name="name" maxlength="120" autocomplete="off" enterkeyhint="done">
           <small class="field-error" id="name-error" hidden>Every Jellycat needs a name.</small>
@@ -86,6 +93,7 @@
                 <input type="file" id="photo-input" accept="image/*" hidden>
                 <span id="photo-label">Add photo</span>
               </label>
+              <button type="button" class="btn btn-outline btn-small" id="photo-paste" hidden>Paste photo</button>
               <button type="button" class="btn-link" id="photo-remove" hidden>Remove photo</button>
             </div>
           </div>
@@ -158,6 +166,7 @@
     <div class="sheet-body">
       <div class="detail-photo" id="detail-photo"></div>
       <div class="detail-actions" id="detail-actions"></div>
+      <a class="btn btn-outline btn-block detail-link" id="detail-link" target="_blank" rel="noopener noreferrer" hidden>View on Jellycat</a>
       <dl class="detail-fields" id="detail-fields"></dl>
     </div>
     <footer class="sheet-foot sheet-foot-split" id="detail-foot">

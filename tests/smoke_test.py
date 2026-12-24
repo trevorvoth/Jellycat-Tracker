@@ -111,6 +111,15 @@ def run(uploaded):
                         headers={"Prefer": "return=representation"})
     check("update works", status == 200 and body and body[0]["nickname"] == "Bun", f"{status} {body}")
 
+    good = "https://us.jellycat.com/bashful-christmas-bunny/"
+    status, body = call("PATCH", f"/rest/v1/jellycats?id=eq.{item_id}", body={"link": good},
+                        headers={"Prefer": "return=representation"})
+    check("a jellycat.com link is saved", status == 200 and body and body[0]["link"] == good, f"{status} {body}")
+    for bad in ("javascript:alert(1)", "https://example.com/bunny/", "https://jellycat.com.evil.com/bunny/",
+                "https://eviljellycat.com/bunny/", "http://jellycat.com/bunny/"):
+        status, body = call("PATCH", f"/rest/v1/jellycats?id=eq.{item_id}", body={"link": bad})
+        check(f"link refused: {bad}", status == 400, f"{status} {body}")
+
     call("DELETE", f"/rest/v1/jellycats?id=eq.{item_id}")
     status, body = call("GET", f"/rest/v1/jellycats?id=eq.{item_id}")
     check("hard delete is blocked (soft delete only)", status == 200 and len(body) == 1, f"{status} {body}")

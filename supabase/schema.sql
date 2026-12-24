@@ -19,6 +19,10 @@ create table if not exists public.jellycats (
   deleted_at    timestamptz  -- soft delete: set to hide, clear to undo
 );
 
+-- Optional product page, so family can open the exact one to buy. Only https links to jellycat.com.
+alter table public.jellycats add column if not exists link text
+  check (length(link) <= 500 and link ~ '^https://([a-z0-9-]+\.)*jellycat\.com/');
+
 -- One claim per wishlist item. Never readable directly; only via the token-checked functions below.
 create table if not exists public.claims (
   id          uuid primary key default gen_random_uuid(),

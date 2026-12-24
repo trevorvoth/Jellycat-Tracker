@@ -5,7 +5,8 @@
 
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-const COLUMNS = "id, name, nickname, size, category, status, notes, photo_path, acquired_date, acquired_from, created_at";
+const COLUMNS = "id, name, nickname, size, category, status, notes, photo_path, acquired_date, acquired_from, link, created_at";
+const JELLYCAT_IMAGES = "https://cdn11.bigcommerce.com/s-23s5gfmhr7/"; // where jellycat.com keeps its photos
 const PHOTO_MAX_SIDE = 1200;
 const PHOTO_QUALITY = 0.8;
 const UNDO_SECONDS = 6;
@@ -33,6 +34,10 @@ const form = {
   removePhoto: false,
   processing: false,
   saving: false,
+  photoJob: 0,      // goes up with each photo or newly opened form, so a slow photo can't land in the wrong one
+  autoLink: null,   // the last link used to fill in the form...
+  autoName: "",     // ...and what it filled in, so only those values get replaced
+  autoCategory: "",
 };
 
 const el = {
@@ -50,6 +55,8 @@ const el = {
   form: document.getElementById("item-form"),
   formTitle: document.getElementById("form-title"),
   nameError: document.getElementById("name-error"),
+  linkError: document.getElementById("link-error"),
+  photoPaste: document.getElementById("photo-paste"),
   photoInput: document.getElementById("photo-input"),
   photoLabel: document.getElementById("photo-label"),
   photoPreview: document.getElementById("photo-preview"),
@@ -65,6 +72,7 @@ const el = {
   detailPhoto: document.getElementById("detail-photo"),
   detailFields: document.getElementById("detail-fields"),
   detailActions: document.getElementById("detail-actions"),
+  detailLink: document.getElementById("detail-link"),
 
   familyBanner: document.getElementById("family-banner"),
   leaveFamily: document.getElementById("leave-family"),
@@ -369,6 +377,11 @@ function openDetail(item) {
     ? state.familyToken ? claimControls(item) : [gotItButton(item)]
     : state.familyToken || item.acquired_from ? [] : [giftButton(item)]));
 
+  const product = parseJellycatLink(item.link); // checked again here, since anyone with the link can edit
+  el.detailLink.hidden = !product;
+  if (product) el.detailLink.href = product.link;
+  else el.detailLink.removeAttribute("href");
+
   const rows = [
     ["Nickname", item.nickname],
     ["Size", item.size],
@@ -405,10 +418,15 @@ function openForm(item = null) {
   form.photoBlob = null;
   form.removePhoto = false;
   form.processing = false;
+  form.photoJob++;
+  form.autoLink = item?.link ?? null;
+  form.autoName = "";
+  form.autoCategory = "";
 
   const f = el.form.elements;
   el.form.reset();
   el.formTitle.textContent = item ? "Edit Jellycat" : "Add a Jellycat";
+  f.link.value = item?.link ?? "";
   f.name.value = item?.name ?? "";
   f.nickname.value = item?.nickname ?? "";
   f.size.value = item?.size ?? "";
@@ -420,6 +438,7 @@ function openForm(item = null) {
 
   el.categoryList.replaceChildren(...allCategories().map((c) => new Option(c)));
   setNameError(false);
+  setLinkError(false);
   showPhotoError("");
   el.formError.hidden = true;
   updateAcquiredFields();
@@ -463,32 +482,123 @@ function setNameError(on) {
   el.form.elements.name.closest(".field").classList.toggle("has-error", on);
 }
 
+function setLinkError(on) {
+  el.linkError.hidden = !on;
+  el.form.elements.link.closest(".field").classList.toggle("has-error", on);
+}
+
+// jellycat.com blocks other websites from reading its pages, but the product's name is in the link itself:
+// https://us.jellycat.com/bashful-christmas-bunny/?size=big -> "Bashful Christmas Bunny".
+// Returns { link, name, slug }, or null if the text has no link to a single product on jellycat.com.
+function parseJellycatLink(text) {
+  try {
+    const url = new URL(text.match(/https:\/\/\S+/i)[0]); // shared text can have words around the link
+    if (!/^([a-z0-9-]+\.)*jellycat\.com$/.test(url.hostname) || url.port) return null;
+    const parts = url.pathname.split("/").filter(Boolean);
+    if (!parts.length || parts.some((p) => ["collections", "categories", "gift-ideas", "shop-all"].includes(p.toLowerCase()))) return null;
+    const slug = decodeURIComponent(parts.at(-1)).toLowerCase();
+    if (!/^[\p{L}\p{N}]+(-+[\p{L}\p{N}]+)*-*$/u.test(slug)) return null; // also rules out pages like cart.php
+    const link = `https://${url.hostname}${url.pathname}`;
+    if (link.length > 500) return null;
+    const name = slug.split("-").filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ").slice(0, 120);
+    return { link, name, slug };
+  } catch {
+    return null;
+  }
+}
+
+function guessCategory(slug) {
+  if (/fabulous-fruit|vivacious-vegetable/.test(slug)) return "Fruit & Veg";
+  if (/festive-folly/.test(slug)) return "Festive";
+  if (/\bamuseables?\b/.test(slug)) return "Amuseables";
+  if (/\bbunny\b/.test(slug)) return "Bunnies";
+  if (/\bbear\b/.test(slug)) return "Bears";
+  return "";
+}
+
+// Fills in the form from a pasted link. Anything she typed herself is left alone.
+function onLinkInput() {
+  const f = el.form.elements;
+  const product = parseJellycatLink(f.link.value);
+  setLinkError(Boolean(f.link.value.trim()) && !product);
+  if (!product || product.link === form.autoLink) return;
+  form.autoLink = product.link;
+
+  if (!f.name.value.trim() || f.name.value === form.autoName) {
+    f.name.value = form.autoName = product.name;
+    setNameError(false);
+  }
+  if (!f.category.value.trim() || f.category.value === form.autoCategory) {
+    f.category.value = form.autoCategory = guessCategory(product.slug);
+  }
+  if (!form.editing) {
+    f.status.value = "wishlist";
+    updateAcquiredFields();
+  }
+}
+
 function setSaving(on) {
   el.saveBtn.disabled = on || form.processing;
   el.saveBtn.textContent = on ? "Saving…" : form.processing ? "Preparing photo…" : "Save";
 }
 
-async function onPhotoChosen() {
+function onPhotoChosen() {
   const file = el.photoInput.files[0];
   el.photoInput.value = ""; // so choosing the same file again still fires "change"
-  if (!file) return;
+  if (file) usePhoto(file);
+}
 
+// Takes a photo, or a promise of one, and gets it ready to save.
+async function usePhoto(source) {
+  const job = ++form.photoJob;
   showPhotoError("");
   form.processing = true;
   setSaving(false);
   el.photoPreview.classList.add("is-busy");
   try {
-    form.photoBlob = await shrinkPhoto(file);
+    const blob = await shrinkPhoto(await source);
+    if (job !== form.photoJob) return; // the form was reopened or another photo was picked meanwhile
+    form.photoBlob = blob;
     form.removePhoto = false;
-    showPreview(URL.createObjectURL(form.photoBlob));
+    showPreview(URL.createObjectURL(blob));
   } catch (err) {
     console.error(err);
+    if (job !== form.photoJob) return;
     el.photoPreview.classList.remove("is-busy");
-    showPhotoError("Couldn't read that photo. Try a different one.");
+    showPhotoError(err.userMessage ?? "Couldn't read that photo. Try a different one.");
   } finally {
-    form.processing = false;
-    setSaving(form.saving);
+    if (job === form.photoJob) {
+      form.processing = false;
+      setSaving(form.saving);
+    }
   }
+}
+
+// The copied photo itself, or the photo behind a copied jellycat.com image address.
+async function readCopiedPhoto() {
+  const nothing = Object.assign(new Error("No photo on the clipboard"),
+    { userMessage: "Copy the photo first, then tap Paste photo." });
+  let items;
+  try {
+    items = await navigator.clipboard.read(); // must come first: iPhones only allow it straight after a tap
+  } catch (err) {
+    console.error(err);
+    throw nothing;
+  }
+  for (const item of items) {
+    const type = item.types.find((t) => t.startsWith("image/"));
+    if (type) return item.getType(type);
+  }
+  for (const item of items) {
+    const type = ["text/uri-list", "text/plain"].find((t) => item.types.includes(t));
+    if (!type) continue;
+    const address = (await (await item.getType(type)).text()).trim();
+    if (!address.startsWith(JELLYCAT_IMAGES)) continue;
+    const res = await fetch(address, { credentials: "omit", referrerPolicy: "no-referrer" });
+    if (!res.ok) throw new Error(`Photo download failed: ${res.status}`);
+    return res.blob();
+  }
+  throw nothing;
 }
 
 // Shrink to at most 1200px on the longest side and re-encode as JPEG, respecting the camera's rotation.
@@ -546,6 +656,12 @@ async function saveItem(event) {
     return;
   }
   setNameError(false);
+  const product = parseJellycatLink(f.link.value);
+  if (f.link.value.trim() && !product) {
+    setLinkError(true);
+    f.link.focus();
+    return;
+  }
   el.formError.hidden = true;
   form.saving = true;
   setSaving(true);
@@ -571,6 +687,7 @@ async function saveItem(event) {
       acquired_date: owned ? blankToNull(f.acquired_date.value) : null,
       acquired_from: owned ? blankToNull(f.acquired_from.value) : null,
       notes: blankToNull(f.notes.value),
+      link: product?.link ?? null,
       photo_path,
     };
 
@@ -997,6 +1114,9 @@ el.form.elements.name.addEventListener("input", () => setNameError(false));
 for (const r of el.form.elements.status) r.addEventListener("change", updateAcquiredFields);
 el.photoInput.addEventListener("change", onPhotoChosen);
 el.photoRemove.addEventListener("click", removePhoto);
+el.form.elements.link.addEventListener("input", onLinkInput);
+el.photoPaste.hidden = !navigator.clipboard?.read;
+el.photoPaste.addEventListener("click", () => usePhoto(readCopiedPhoto()));
 
 el.editBtn.addEventListener("click", () => openForm(state.detail));
 el.deleteBtn.addEventListener("click", () => deleteItem(state.detail));
